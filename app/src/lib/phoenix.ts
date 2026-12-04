@@ -4,10 +4,18 @@ import type { Calendar } from "./calendar";
 
 export const PHOENIX_API = "https://perp-api.phoenix.trade";
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** GET with retry on rate limits (HTTP 429) and transient server errors. */
 async function get<T>(path: string): Promise<T> {
-  const res = await fetch(PHOENIX_API + path);
-  if (!res.ok) throw new Error(`Phoenix ${path}: HTTP ${res.status}`);
-  return (await res.json()) as T;
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(PHOENIX_API + path);
+    if (res.ok) return (await res.json()) as T;
+    const retriable = res.status === 429 || res.status >= 500;
+    if (!retriable || attempt >= 5) throw new Error(`Phoenix ${path.split("?")[0]}: HTTP ${res.status}`);
+    const retryAfter = Number(res.headers.get("retry-after"));
+    await sleep(retryAfter > 0 ? retryAfter * 1000 : 500 * 2 ** attempt + Math.random() * 250);
+  }
 }
 
 export interface LeverageTier {
