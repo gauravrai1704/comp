@@ -54,6 +54,33 @@ No existing trader tool shows this risk.
 - **share link:** `?wallet=<address>` opens straight to that wallet's report
 - no wallet? "Try an example wallet" loads a live Phoenix trader with dozens of positions
 
+## Does it work? Backtest on Phoenix history
+
+`npm run backtest` replays the last 120 days of Phoenix hourly prices for 109 markets. Every 12 hours it
+opens hypothetical isolated long and short positions at 2–50x and max leverage, predicts the 24h
+liquidation chance using **only data available at that moment**, then checks whether the price
+actually reached the liquidation level. 197,714 positions in total. Live results are on the app's "Does it work?" tab (`?tab=proof`).
+
+| GapGuard predicted | Positions | Actually liquidated | Bell-curve model, same bucket |
+|---|---|---|---|
+| under 1% | 140,319 | 0.4% | 0.6% |
+| 1–5% | 17,930 | 5.1% | 6.6% |
+| 5–10% | 9,405 | 9.8% | 10.4% |
+| 10–20% | 11,409 | 16.3% | 16.1% |
+| 20–35% | 10,768 | 24.8% | 23.6% |
+| 35–50% | 5,595 | 34.8% | 31.5% |
+| 50–75% | 2,271 | 46.7% | 42.1% |
+
+- When GapGuard called a position safe (<5%), **0.9%** were liquidated within 24h.
+- **85%** of positions that did get liquidated were flagged (≥5%) a day ahead.
+- Brier skill score 18.5% vs 16.9% for the normal model. Above 35% both overstate risk; GapGuard less so.
+- Reopens: 1,328 across 56 markets; 215 jumped more than 2% in one step and 4 broke Phoenix's cap.
+  A 10x position held over the close would have been liquidated by the reopen jump 21 times.
+- Tested and rejected: the Broadie–Glasserman–Kou continuity correction scored worse (skill 17.0%).
+
+Caveats: test points overlap by 12h, so neighbouring samples are correlated; the outcome uses
+hourly candle highs and lows rather than Phoenix's mark price.
+
 ## How the numbers are computed
 
 | Number | Method |
@@ -86,6 +113,7 @@ npm install
 npm run dev      # web app at http://localhost:5173
 npm test         # unit tests for the risk math, calendars and gap detection
 npm run board    # live market board in the terminal
+npm run backtest # replay 6 months of Phoenix history (a few minutes), writes public/backtest.json
 ```
 
 No API keys needed. Data comes from the public Phoenix API at `perp-api.phoenix.trade`.
@@ -111,5 +139,7 @@ data comes from Phoenix's public REST API.
 | `app/src/lib/stops.ts` | Suggested stop, stop validation, wallet detection |
 | `app/src/lib/protect.ts` | Builds, signs and sends the Phoenix stop-loss transaction |
 | `app/src/GapChart.tsx` | Reopen-gap history chart |
+| `app/src/lib/backtest.ts`, `app/scripts/backtest.ts` | Backtest of the 24h model and reopen gaps |
+| `app/src/Backtest.tsx` | "Does it work?" page with the calibration chart |
 | `app/src/App.tsx` | The web app |
 | `docs/` | Built site served by GitHub Pages |

@@ -46,6 +46,12 @@ export function distanceToLiquidation(side: Side, mark: number, liq: number): nu
  *   P(touch) = 2 * N(-|ln(L/S)| / (sigma * sqrt(t)))
  * `sigmaHourly` is the hourly log-return volatility.
  */
+/**
+ * Broadie–Glasserman–Kou (1997) continuity correction: a price checked once an hour misses
+ * touches that happen between checks. Moving the barrier 0.5826·σ·√Δt closer corrects for it.
+ */
+export const BGK = 0.5826;
+
 export function touchProbability(mark: number, liq: number, sigmaHourly: number, hours: number): number {
   if (mark <= 0 || liq <= 0) return 0;
   if (sigmaHourly <= 0 || hours <= 0) return 0;

@@ -20,6 +20,7 @@ import {
 import type { Position } from "./lib/wallet";
 import { Fragment } from "react";
 import { GapChart } from "./GapChart";
+import { Backtest } from "./Backtest";
 
 /** A real, active Phoenix trader (many small positions across stocks, commodities and crypto). */
 const EXAMPLE_WALLET = "BJsbrDPdpxvzP35TYJ7gmrcumqxVSqwDeEb4Gg3aV4Ax";
@@ -535,7 +536,10 @@ function Wallet() {
 // ---------------------------------------------------------------- App
 
 export default function App() {
-  const [tab, setTab] = useState<"wallet" | "board">(() => (new URLSearchParams(location.search).get("wallet") ? "wallet" : "board"));
+  const [tab, setTab] = useState<"wallet" | "board" | "proof">(() => {
+    const q = new URLSearchParams(location.search);
+    return q.get("tab") === "proof" ? "proof" : q.get("wallet") ? "wallet" : "board";
+  });
   return (
     <div className="wrap">
       <header className="top">
@@ -549,6 +553,7 @@ export default function App() {
         <nav className="tabs">
           <button className={tab === "board" ? "on" : ""} onClick={() => setTab("board")}>Market board</button>
           <button className={tab === "wallet" ? "on" : ""} onClick={() => setTab("wallet")}>My positions</button>
+          <button className={tab === "proof" ? "on" : ""} onClick={() => setTab("proof")}>Does it work?</button>
         </nav>
       </header>
 
@@ -560,10 +565,11 @@ export default function App() {
         </p>
       </section>
 
-      {tab === "board" ? <Board /> : <Wallet />}
+      {tab === "board" ? <Board /> : tab === "wallet" ? <Wallet /> : <Backtest />}
 
       <footer>
-        Data: Phoenix public API (live mainnet). Probabilities assume a random walk at the last two weeks' hourly volatility and ignore
+        Data: Phoenix public API (live mainnet). 24h probabilities come from 1,000s of simulated price paths that replay
+        each market's own last 60 days of hourly moves, scaled to today's volatility (backtested on ~200,000 positions, see "Does it work?"). They ignore
         fees and funding; reopen-gap rates come from Phoenix hourly prices over the past 6 months. Liquidation prices come from Phoenix's own
         margin engine where available, otherwise an estimate. Not financial advice.
       </footer>

@@ -109,3 +109,33 @@ test("historical simulation sees fat tails the normal model misses", () => {
   const sim = simulatedTouchProbability(100, liq, rets, 24, 20000);
   assert.ok(sim > normal, `sim ${sim} vs normal ${normal}`);
 });
+
+import { Calibration, isolatedLiq, simulateExtremes, touchShare } from "./backtest";
+
+test("backtest liquidation price matches the margin equation", () => {
+  for (const side of ["long", "short"] as const) {
+    const q = side === "long" ? 2 : -2;
+    const entry = 100, lev = 10, mm = 0.05;
+    close(isolatedLiq(side, entry, lev, mm), estimateLiqPrice((Math.abs(q) * entry) / lev, q, entry, mm)!, 1e-9);
+  }
+});
+
+test("path extremes give the same touch probability as the direct simulation", () => {
+  const r = rng(3);
+  const rets = Array.from({ length: 1440 }, () => (r() - 0.5) * 0.02);
+  const ext = simulateExtremes(rets, 24, 20000, 11);
+  for (const liq of [95, 105]) {
+    close(touchShare(ext, Math.log(liq / 100)), simulatedTouchProbability(100, liq, rets, 24, 20000), 0.015);
+  }
+});
+
+test("calibration buckets and Brier score", () => {
+  const c = new Calibration();
+  for (let i = 0; i < 100; i++) c.add(0.3, i < 30);
+  const res = c.result();
+  const b = res.buckets.find((x) => x.n > 0)!;
+  close(b.predicted, 0.3);
+  close(b.realized, 0.3);
+  close(res.brier, 0.21, 1e-9); // 0.3·0.7² + 0.7·0.3²
+  close(res.skill, 0, 1e-9); // matching the base rate adds no skill
+});

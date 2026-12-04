@@ -128,3 +128,26 @@ footer { margin-top: 40px; color: var(--muted); font-size: 12px; line-height: 1.
 tr.clickable { cursor: pointer; }
 tr.clickable:hover td { background: var(--panel); }
 tr.detail td { background: var(--panel); white-space: normal; }
+
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin: 0 0 16px; }
+.panel h3 { margin: 0 0 4px; font-size: 17px; }
+.calib { max-width: 560px; margin: 8px 0; }
+.calib svg { width: 100%; height: auto; display: block; }
+.calib .grid { stroke: var(--line); stroke-width: 1; }
+.calib .diagline { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 4; }
+.calib .line { fill: none; stroke-width: 2; }
+.calib .line.s1 { stroke: #0891b2; }
+.calib .line.s2 { stroke: #d97706; }
+.calib .pt { stroke: var(--panel); stroke-width: 2; }
+.calib .pt.s1 { fill: #0891b2; }
+.calib .pt.s2 { fill: #d97706; }
+.calib .ticklabel, .gapchart .ticklabel { fill: var(--muted); font-size: 11px; }
+.calib .axislabel { fill: var(--muted); font-size: 12px; }
+.calib .serieslabel { fill: var(--text); font-size: 12px; font-weight: 600; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.legend .dot.s1 { background: #0891b2; }
+.legend .dot.s2 { background: #d97706; }
+.legend .diag { width: 16px; border-top: 1px dashed var(--muted); display: inline-block; }
+code { background: var(--panel-2); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
