@@ -170,7 +170,7 @@ export interface WalletReport {
 export async function walletReport(wallet: string): Promise<WalletReport> {
   const [state, ms] = await Promise.all([fetchTraderState(wallet.trim()), markets()]);
   const bySymbol = Object.fromEntries(ms.map((m) => [m.symbol, m]));
-  const symbols = [...new Set(state.snapshot.subaccounts.flatMap((s) => s.positions.map((p) => p.symbol)))].filter((s) => bySymbol[s]);
+  const symbols = [...new Set(state.snapshot.subaccounts.flatMap((s) => (s.positions ?? []).map((p) => p.symbol)))].filter((s) => bySymbol[s]);
   const risks = Object.fromEntries(await pool(symbols, 3, async (s) => [s, await marketRisk(bySymbol[s], 365)] as const));
   const marks = Object.fromEntries(symbols.map((s) => [s, risks[s].stats.mark_price]));
   const accounts = parseAccounts(state, marks, (s, lots) => Number(lots) / 10 ** (bySymbol[s]?.baseLotsDecimals ?? 0));

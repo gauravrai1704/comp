@@ -13,13 +13,13 @@ interface RawPosition {
 
 interface RawSubaccount {
   subaccountIndex: number;
-  positions: RawPosition[];
+  positions?: RawPosition[];
   margin: {
     effectiveCollateral: UiNum;
     maintenanceMargin: UiNum;
     unrealizedPnl: UiNum;
     riskTier: string;
-    positions: Record<string, { positionValue: UiNum; maintenanceMargin: UiNum; liquidationPrice: UiNum }>;
+    positions?: Record<string, { positionValue: UiNum; maintenanceMargin: UiNum; liquidationPrice: UiNum }>;
   };
 }
 
@@ -69,15 +69,15 @@ export function estimateLiqPrice(collateral: number, q: number, mark: number, mm
 export function parseAccounts(state: TraderState, marks: Record<string, number>, sizeOf: (symbol: string, lots: bigint) => number): Account[] {
   return state.snapshot.subaccounts.map((s) => {
     const collateral = Number(s.margin.effectiveCollateral.ui);
-    const positions: Position[] = s.positions
+    const positions: Position[] = (s.positions ?? [])
       .filter((p) => BigInt(p.basePositionLots) !== 0n)
       .map((p) => {
         const lots = BigInt(p.basePositionLots);
         const size = sizeOf(p.symbol, lots < 0n ? -lots : lots);
         const side = lots > 0n ? "long" : "short";
         const mark = marks[p.symbol] ?? Number(p.entryPriceUsd);
-        const pm = s.margin.positions[p.symbol];
-        const value = pm ? Number(pm.positionValue.ui) : size * mark;
+        const pm = s.margin.positions?.[p.symbol];
+        const value = Math.abs(pm ? Number(pm.positionValue.ui) : size * mark);
         const phoenixLiq = pm ? Number(pm.liquidationPrice.ui) : -1;
         let liqPrice: number | null = phoenixLiq > 0 ? phoenixLiq : null;
         let liqSource: Position["liqSource"] = "phoenix";

@@ -233,6 +233,8 @@ function Wallet() {
 
   const risks = report?.accounts.flatMap((a) => a.risks) ?? [];
   risks.sort((a, b) => Math.max(b.p24h, b.reopen?.gapHitRate || 0) - Math.max(a.p24h, a.reopen?.gapHitRate || 0));
+  const atRisk = risks.filter((r) => r.level === "danger" || r.level === "critical").length;
+  const gapExposed = risks.filter((r) => r.reopen && (r.reopen.gapHitRate > 0 || r.reopen.canLiquidateWhileClosed)).length;
 
   return (
     <>
@@ -251,14 +253,10 @@ function Wallet() {
       {report && (
         <>
           <div className="summary">
-            {report.accounts.filter((a) => a.positions.length || a.collateral).map((a) => (
-              <div className="stat" key={a.subaccount}>
-                <div className="v">{usd(a.collateral)}</div>
-                <div className="k">
-                  {a.subaccount === 0 ? "cross account" : `isolated #${a.subaccount}`} · {a.positions.length} position(s) · Phoenix tier: {a.riskTier}
-                </div>
-              </div>
-            ))}
+            <div className="stat"><div className="v">{usd(report.accounts.reduce((t, a) => t + a.collateral, 0))}</div><div className="k">collateral across {report.accounts.length} account(s)</div></div>
+            <div className="stat"><div className="v">{risks.length}</div><div className="k">open positions</div></div>
+            <div className="stat"><div className="v" style={{ color: atRisk ? "var(--critical)" : "var(--safe)" }}>{atRisk}</div><div className="k">in danger (≥20% chance in 24h)</div></div>
+            <div className="stat"><div className="v" style={{ color: gapExposed ? "var(--danger)" : "var(--safe)" }}>{gapExposed}</div><div className="k">exposed to a reopen gap</div></div>
           </div>
           {risks.length === 0 ? (
             <div className="muted">No open positions on Phoenix for this wallet.</div>
@@ -279,7 +277,7 @@ export default function App() {
     <div className="wrap">
       <header className="top">
         <div className="brand">
-          <img src="/favicon.svg" width={34} height={34} alt="" />
+          <img src={import.meta.env.BASE_URL + "favicon.svg"} width={34} height={34} alt="" />
           <div>
             <h1>GapGuard</h1>
             <small>Liquidation risk for Phoenix perps on Solana</small>
