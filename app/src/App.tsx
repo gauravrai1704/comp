@@ -9,25 +9,30 @@ import {
   type PositionRisk,
   type WalletReport,
 } from "./lib/analyze";
-import { Connection } from "@solana/web3.js";
 import {
-  buildStopLossTransaction,
   connectWallet,
   detectWallets,
   executionPrice,
-  signAndSend,
   suggestedStop,
   validStop,
-  SOLANA_RPC,
   type InjectedWallet,
-} from "./lib/protect";
+} from "./lib/stops";
 import type { Position } from "./lib/wallet";
+import { Fragment } from "react";
+import { GapChart } from "./GapChart";
 
 /** A real, active Phoenix trader (many small positions across stocks, commodities and crypto). */
 const EXAMPLE_WALLET = "BJsbrDPdpxvzP35TYJ7gmrcumqxVSqwDeEb4Gg3aV4Ax";
 
-let connection: Connection | null = null;
-const rpc = () => (connection ??= new Connection(SOLANA_RPC, "confirmed"));
+// web3.js is ~400 kB; load it only when someone actually places a stop.
+let protectMod: Promise<typeof import("./lib/protect")> | null = null;
+const loadProtect = () => (protectMod ??= import("./lib/protect"));
+let connection: import("@solana/web3.js").Connection | null = null;
+const rpc = async () => {
+  const m = await loadProtect();
+  const { Connection } = await import("@solana/web3.js");
+  return (connection ??= new Connection(m.SOLANA_RPC, "confirmed"));
+};
 
 /** Would a sudden move of `shock` (e.g. -0.08) push this position through its liquidation price? */
 export const liquidatedBy = (p: Position, shock: number) =>
@@ -87,6 +92,7 @@ function Board() {
   const [progress, setProgress] = useState<[number, number]>([0, 0]);
   const [err, setErr] = useState<string | null>(null);
   const [filter, setFilter] = useState<ClassFilter>("all");
+  const [open, setOpen] = useState<string | null>(null);
   const now = useNow();
 
   useEffect(() => {
@@ -113,6 +119,7 @@ function Board() {
         <div className="stat"><div className="v">{rows ? calendarCount : "…"}</div><div className="k">follow real-world market hours</div></div>
         <div className="stat"><div className="v">{rows ? closedCount : "…"}</div><div className="k">closed right now (capped prices)</div></div>
       </div>
+      <div className="muted" style={{ fontSize: 13, marginBottom: 8 }}>Click a stock or commodity row to see every reopen jump against its cap.</div>
       <div className="filters">
         {(["all", "crypto", "equities", "commodities"] as ClassFilter[]).map((f) => (
           <button key={f} className={"chip" + (filter === f ? " on" : "")} onClick={() => setFilter(f)}>
@@ -143,7 +150,8 @@ function Board() {
                 const p = maxLevP24(r);
                 const chg = r.stats.prev_day_mark_price ? r.stats.mark_price / r.stats.prev_day_mark_price - 1 : NaN;
                 return (
-                  <tr key={r.info.symbol}>
+                  <Fragment key={r.info.symbol}>
+                  <tr className={r.calendar ? "clickable" : ""} onClick={() => r.calendar && setOpen(open === r.info.symbol ? null : r.info.symbol)}>
                     <td>
                       <span className="sym">{r.info.symbol}</span> <span className="cls">{r.info.metadata.assetClass ?? "fx"}</span>
                     </td>
@@ -158,6 +166,12 @@ function Board() {
                     </td>
                     <td><SessionPill r={r} now={now} /></td>
                   </tr>
+                  {open === r.info.symbol && (
+                    <tr className="detail">
+                      <td colSpan={9}><GapChart gaps={r.gaps} cap={r.closedBound} symbol={r.info.symbol} /></td>
+                    </tr>
+                  )}
+                  </Fragment>
                 );
               })}
             </tbody>
@@ -185,9 +199,11 @@ function ProtectPanel({ r, owner, connected }: { r: PositionRisk; owner: string;
     if (!connected) return;
     setStatus({ kind: "busy", text: "Building the transaction with Phoenix…" });
     try {
-      const tx = await buildStopLossTransaction(rpc(), connected.address, p, trigger);
+      const { buildStopLossTransaction, signAndSend } = await loadProtect();
+      const conn = await rpc();
+      const tx = await buildStopLossTransaction(conn, connected.address, p, trigger);
       setStatus({ kind: "busy", text: `Approve it in ${connected.wallet.name}…` });
-      const sig = await signAndSend(connected.wallet, rpc(), tx);
+      const sig = await signAndSend(connected.wallet, conn, tx);
       setStatus({ kind: "done", sig, text: "Stop-loss placed." });
     } catch (e) {
       setStatus({ kind: "error", text: e instanceof Error ? e.message : String(e) });

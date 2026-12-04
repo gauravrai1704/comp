@@ -5,7 +5,10 @@
 GapGuard is a liquidation-risk dashboard for [Phoenix](https://phoenix.trade) perpetuals on Solana.
 Paste any wallet and see, for every open position, how much room is left before liquidation, the
 chance of being liquidated in the next 24 hours, and whether a *market reopen gap* could liquidate
-it all at once. It runs on live Phoenix mainnet data and never asks you to connect or sign anything.
+it all at once. Then protect it: one click builds a Phoenix stop-loss that your own wallet signs.
+It runs on live Phoenix mainnet data; reading risk needs no wallet connection at all.
+
+**Live demo:** https://gauravrai1704.github.io/comp/ (click "My positions" → "Try an example wallet")
 
 Built for the Solana Foundation **Perps & Prediction Markets** hackathon (Dec 2026).
 
@@ -26,10 +29,11 @@ No existing trader tool shows this risk.
 ## What GapGuard does
 
 **Market board.** Every active Phoenix market, ranked by risk:
-- hourly volatility (last 14 days) and maximum leverage
+- hourly volatility (EWMA, reacts to today's moves) and maximum leverage
 - chance that a max-leverage position is liquidated within 24h
 - the closed-market price cap, and the largest reopen gap in the last 6 months (red when a gap beat the cap)
 - whether the real market is open or closed, with a countdown to the next change
+- click any stock or commodity row for a chart of every reopen jump in the last 6 months against its cap
 
 **Wallet report.** For any Solana wallet with Phoenix positions:
 - liquidation price from Phoenix's own margin engine (or an estimate when Phoenix reports none)
@@ -38,21 +42,30 @@ No existing trader tool shows this risk.
   liquidated even while prices are capped, and how many reopens in the last 6 months would have
   liquidated it
 - **safe size:** how much to cut the position to bring 24h liquidation risk under 5%
+- **reopen scenario:** drag a slider (−20% to +20%) to see which stock and commodity positions a
+  reopen jump of that size would liquidate
+- **one-click stop-loss:** connect Solflare or Phantom, accept the suggested stop (60% of the way to
+  liquidation) or type your own, and sign. GapGuard asks Phoenix to build the order, your wallet
+  shows and signs it; GapGuard never holds keys. It warns that a stop can't save you from a reopen
+  jump, which skips over the trigger.
+- no wallet? "Try an example wallet" loads a live Phoenix trader with dozens of positions
 
 ## How the numbers are computed
 
 | Number | Method |
 |---|---|
-| Volatility | Standard deviation of hourly log returns from Phoenix candles over 14 days |
-| P(liquidation in 24h) | Chance a driftless random walk touches the liquidation price: `2·N(−|ln(L/S)| / (σ·√24))` |
+| Volatility | RiskMetrics EWMA (λ = 0.94) of hourly log returns from Phoenix candles |
+| P(liquidation in 24h) | Filtered historical simulation (Barone-Adesi et al., 1999): 4,000 paths that replay the market's own standardized returns rescaled to today's EWMA volatility, so fat tails are kept; counts paths that touch the liquidation price |
+| "Bell curve" comparison | Closed form for a driftless random walk: `2·N(−|ln(L/S)| / (σ·√24))` |
 | Closed-period cap | `1 / max leverage`, per Phoenix's [price bounds](https://docs.phoenix.trade/phoenix/real-world-assets/mark-price-and-bounds.md) |
 | Closed periods | Phoenix market calendars (`INTERNAL` sessions, New York time, holidays included) |
 | Reopen gap | Last hourly close before a closure of 4h+ vs. the first hourly close after it reopens |
 | Gap hit rate | Share of past reopen gaps that moved against the position by more than its room |
 | Liquidation price | Phoenix trader-state margin engine; otherwise solve `C + q(p − m) = |q|·p·r` for `p` |
-| Safe size | Binary search on position size until P(liquidation in 24h) ≤ 5% |
+| Safe size | Binary search on position size until simulated P(liquidation in 24h) ≤ 5% |
+| Stop-loss | Phoenix `place-stop-loss-order` instruction builder; limit 1% past the trigger. Checked by simulating on mainnet for a cross-margin and an isolated position (`scripts/simulate-stop.ts`) |
 
-Limits: the 24h model ignores fees, funding and fat tails, and cross-margin estimates hold other
+Limits: the 24h model ignores fees and funding, and cross-margin estimates hold other
 positions fixed. Treat the numbers as a warning light, not a guarantee. Not financial advice.
 
 ## Why Solana and Phoenix
@@ -77,8 +90,9 @@ No API keys needed. Data comes from the public Phoenix API at `perp-api.phoenix.
 
 Everything in this repository was written during the hackathon (Dec 4–8, 2026).
 
-Open-source components: React, Vite and TypeScript. `@ellipsis-labs/rise` (Phoenix SDK) is installed for
-the upcoming live-margin integration; current data comes from Phoenix's public REST API.
+Open-source components: React, Vite, TypeScript, `@solana/web3.js` (transactions, loaded only when
+placing a stop) and `buffer`. `@ellipsis-labs/rise` (Phoenix SDK) is installed but not yet used; all
+data comes from Phoenix's public REST API.
 
 ## Code map
 
@@ -87,7 +101,11 @@ the upcoming live-margin integration; current data comes from Phoenix's public R
 | `app/src/lib/phoenix.ts` | Phoenix REST client with rate-limit retries |
 | `app/src/lib/calendar.ts` | Market-hours calendars → closed intervals (New York time, DST-safe) |
 | `app/src/lib/gaps.ts` | Reopen-gap detection and adverse-gap frequency |
-| `app/src/lib/risk.ts` | Volatility, touch probability, distance to liquidation |
+| `app/src/lib/risk.ts` | EWMA volatility, simulated and closed-form touch probability |
 | `app/src/lib/wallet.ts` | Trader state → positions and liquidation prices |
 | `app/src/lib/analyze.ts` | Combines everything into board rows and wallet reports |
+| `app/src/lib/stops.ts` | Suggested stop, stop validation, wallet detection |
+| `app/src/lib/protect.ts` | Builds, signs and sends the Phoenix stop-loss transaction |
+| `app/src/GapChart.tsx` | Reopen-gap history chart |
 | `app/src/App.tsx` | The web app |
+| `docs/` | Built site served by GitHub Pages |
