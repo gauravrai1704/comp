@@ -1,3 +1,5 @@
+import type { Calendar } from "./calendar";
+
 // Thin client for Phoenix's public REST API (CORS is open, so this runs in the browser too).
 
 export const PHOENIX_API = "https://perp-api.phoenix.trade";
@@ -20,6 +22,7 @@ export interface MarketInfo {
   leverageTiers: LeverageTier[];
   takerFee: number;
   fundingIntervalSeconds: number;
+  baseLotsDecimals: number;
 }
 
 export interface MarketStats {
@@ -66,6 +69,16 @@ export async function nextTransition(symbol: string): Promise<CalendarTransition
     return await get<CalendarTransition>(`/v1/market/${encodeURIComponent(symbol)}/next-market-calendar-transition`);
   } catch {
     return null; // 24/7 crypto markets have no calendar
+  }
+}
+
+/** Trading-hours calendar, or null for 24/7 markets. */
+export async function marketCalendar(symbol: string): Promise<Calendar | null> {
+  try {
+    const r = await get<{ calendar?: Calendar }>(`/v1/market/${encodeURIComponent(symbol)}/market-calendar`);
+    return r.calendar ?? null;
+  } catch {
+    return null;
   }
 }
 
