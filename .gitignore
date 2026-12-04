@@ -4,3 +4,5 @@ dist/
 .env.*
 *.local
 .DS_Store
+demo/raw.webm
+demo/.api-cache.json
