@@ -46,7 +46,7 @@ import { riskLevel, type RiskLevel } from "./lib/risk";
 
 const pct = (x: number, d = 1) => (Number.isFinite(x) ? (x * 100).toFixed(d) + "%" : "–");
 const usd = (x: number) =>
-  x >= 1000 ? "$" + x.toLocaleString(undefined, { maximumFractionDigits: 0 }) : "$" + x.toPrecision(5).replace(/\.?0+$/, "");
+  "$" + x.toLocaleString("en-US", { minimumFractionDigits: x >= 1000 ? 0 : 2, maximumFractionDigits: x >= 1000 ? 0 : x >= 1 ? 2 : 4 });
 const price = (x: number | null) => (x === null ? "none" : x >= 100 ? x.toFixed(2) : x.toPrecision(5));
 
 function countdown(to: number | null, now: number) {
@@ -318,6 +318,48 @@ function PositionCard({ r, now, owner, connected, shock }: { r: PositionRisk; no
   );
 }
 
+const alerted = new Set<string>();
+function notify(title: string, body: string) {
+  try {
+    new Notification(title, { body, icon: "./favicon.svg" });
+  } catch {
+    /* notifications unavailable */
+  }
+}
+
+/** Notify when a position's risk level rises between two checks. */
+function notifyChanges(prev: WalletReport | null, next: WalletReport) {
+  if (!prev) return;
+  const order: RiskLevel[] = ["safe", "watch", "danger", "critical"];
+  const before = new Map(prev.accounts.flatMap((a) => a.risks).map((r) => [r.position.subaccount + r.position.symbol, r.level]));
+  for (const r of next.accounts.flatMap((a) => a.risks)) {
+    const was = before.get(r.position.subaccount + r.position.symbol);
+    if (was && order.indexOf(r.level) > order.indexOf(was) && order.indexOf(r.level) >= 2) {
+      notify(`${r.position.symbol} ${r.position.side} is now ${r.level}`, `${pct(r.p24h, 0)} chance of liquidation in the next 24h.`);
+    }
+  }
+}
+
+/** One sentence that tells a non-expert what matters most right now. */
+function Verdict({ r, total, now }: { r: PositionRisk; total: number; now: number }) {
+  const p = r.position;
+  const bad = r.level === "danger" || r.level === "critical";
+  const gap = r.reopen && (r.reopen.gapHitRate > 0 || r.reopen.canLiquidateWhileClosed);
+  return (
+    <div className={`callout ${bad ? "warn" : gap ? "info" : "ok"}`} style={{ fontSize: 15 }}>
+      {bad || gap ? (
+        <>
+          <b>Biggest risk: {p.symbol} {p.side}.</b> {pct(r.p24h, 0)} chance it's liquidated in the next 24h
+          {gap && r.reopen ? <>, and {r.reopen.closedNow ? "its market reopens" : "its market closes"} in {countdown(r.reopen.nextChange, now)}</> : null}.{" "}
+          {r.safeSizeFraction !== null && r.safeSizeFraction < 1 ? <>Cutting it to about {pct(r.safeSizeFraction, 0)} of its size brings that under 5%.</> : <>Consider a stop-loss below.</>}
+        </>
+      ) : (
+        <><b>All {total} position(s) look safe for the next 24h.</b> None has more than a 5% chance of liquidation, and none is exposed to a reopen jump.</>
+      )}
+    </div>
+  );
+}
+
 function Wallet() {
   const [input, setInput] = useState(() => new URLSearchParams(location.search).get("wallet") ?? "");
   const [report, setReport] = useState<WalletReport | null>(null);
@@ -325,6 +367,8 @@ function Wallet() {
   const [err, setErr] = useState<string | null>(null);
   const [connected, setConnected] = useState<Connected | null>(null);
   const [shock, setShock] = useState(0);
+  const [alerts, setAlerts] = useState(false);
+  const [copied, setCopied] = useState(false);
   const now = useNow();
   const [wallets, setWallets] = useState<InjectedWallet[]>([]);
   useEffect(() => {
@@ -345,12 +389,13 @@ function Wallet() {
     }
   };
 
-  const run = async (w = input) => {
+  const run = async (w = input, quiet = false) => {
     if (!w.trim()) return;
-    setLoading(true);
+    if (!quiet) setLoading(true);
     setErr(null);
     try {
       const r = await walletReport(w.trim());
+      if (quiet) notifyChanges(report, r);
       setReport(r);
       const u = new URL(location.href);
       u.searchParams.set("wallet", w.trim());
@@ -367,6 +412,46 @@ function Wallet() {
     if (input) void run(input);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // While alerts are on, re-check every 5 minutes and warn about closes within the hour.
+  useEffect(() => {
+    if (!alerts || !report) return;
+    const t = setInterval(() => void run(report.wallet, true), 5 * 60_000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alerts, report]);
+  useEffect(() => {
+    if (!alerts || !report) return;
+    for (const r of report.accounts.flatMap((a) => a.risks)) {
+      const re = r.reopen;
+      if (!re || re.closedNow || !re.nextChange || !(re.gapHitRate > 0 || re.canLiquidateWhileClosed)) continue;
+      const mins = (re.nextChange - now) / 60_000;
+      const key = `${r.position.symbol}:${re.nextChange}`;
+      if (mins > 0 && mins <= 60 && !alerted.has(key)) {
+        alerted.add(key);
+        notify(`${r.position.symbol} market closes in ${Math.round(mins)} min`, `Your ${r.position.side} could be hit by the reopen jump. Reduce it or add margin before the close.`);
+      }
+    }
+  }, [alerts, report, now]);
+
+  const toggleAlerts = async () => {
+    if (alerts) return setAlerts(false);
+    if (!("Notification" in window)) return setErr("This browser doesn't support notifications.");
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") return setErr("Notifications are blocked for this site. Allow them in your browser settings to get alerts.");
+    setAlerts(true);
+    notify("GapGuard alerts are on", "We'll warn you while this tab is open: when a position turns dangerous, and an hour before a risky market closes.");
+  };
+
+  const share = async () => {
+    try {
+      await navigator.clipboard.writeText(location.href);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setErr("Couldn't copy. Copy the address bar instead.");
+    }
+  };
 
   const risks = report?.accounts.flatMap((a) => a.risks) ?? [];
   risks.sort((a, b) => Math.max(b.p24h, b.reopen?.gapHitRate || 0) - Math.max(a.p24h, a.reopen?.gapHitRate || 0));
@@ -404,6 +489,11 @@ function Wallet() {
       {err && <div className="err">{err}</div>}
       {report && (
         <>
+          {risks.length > 0 && <Verdict r={risks[0]} total={risks.length} now={now} />}
+          <div className="actions">
+            <button className="btn ghost small" onClick={() => void toggleAlerts()}>{alerts ? "🔔 Alerts on (tap to stop)" : "🔔 Alert me"}</button>
+            <button className="btn ghost small" onClick={() => void share()}>{copied ? "Link copied" : "Copy share link"}</button>
+          </div>
           <div className="summary">
             <div className="stat"><div className="v">{usd(report.accounts.reduce((t, a) => t + a.collateral, 0))}</div><div className="k">collateral across {report.accounts.length} account(s)</div></div>
             <div className="stat"><div className="v">{risks.length}</div><div className="k">open positions</div></div>
