@@ -36,6 +36,7 @@ No existing trader tool shows this risk.
 - click any stock or commodity row for a chart of every reopen jump in the last 6 months against its cap
 
 **Wallet report.** For any Solana wallet with Phoenix positions:
+- a one-sentence verdict on the riskiest position and what to do about it
 - liquidation price from Phoenix's own margin engine (or an estimate when Phoenix reports none)
 - room left before liquidation, and the chance of liquidation in the next 24h
 - for stock and commodity perps: time until the market closes or reopens, whether the position can be
@@ -48,6 +49,9 @@ No existing trader tool shows this risk.
   liquidation) or type your own, and sign. GapGuard asks Phoenix to build the order, your wallet
   shows and signs it; GapGuard never holds keys. It warns that a stop can't save you from a reopen
   jump, which skips over the trigger.
+- **alerts:** browser notifications while the tab is open, when a position's risk level rises
+  (re-checked every 5 minutes) and an hour before a risky stock or commodity market closes
+- **share link:** `?wallet=<address>` opens straight to that wallet's report
 - no wallet? "Try an example wallet" loads a live Phoenix trader with dozens of positions
 
 ## How the numbers are computed
