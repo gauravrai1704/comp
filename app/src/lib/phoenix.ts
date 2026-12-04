@@ -12,9 +12,9 @@ async function get<T>(path: string): Promise<T> {
     const res = await fetch(PHOENIX_API + path);
     if (res.ok) return (await res.json()) as T;
     const retriable = res.status === 429 || res.status >= 500;
-    if (!retriable || attempt >= 5) throw new Error(`Phoenix ${path.split("?")[0]}: HTTP ${res.status}`);
+    if (!retriable || attempt >= 8) throw new Error(`Phoenix ${path.split("?")[0]}: HTTP ${res.status}`);
     const retryAfter = Number(res.headers.get("retry-after"));
-    await sleep(retryAfter > 0 ? retryAfter * 1000 : 500 * 2 ** attempt + Math.random() * 250);
+    await sleep(retryAfter > 0 ? retryAfter * 1000 : Math.min(8000, 400 * 2 ** attempt) + Math.random() * 400);
   }
 }
 

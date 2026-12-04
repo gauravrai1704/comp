@@ -28,14 +28,14 @@ No existing trader tool shows this risk.
 **Market board.** Every active Phoenix market, ranked by risk:
 - hourly volatility (last 14 days) and maximum leverage
 - chance that a max-leverage position is liquidated within 24h
-- the closed-market price cap, and the largest reopen gap in the last 120 days (red when a gap beat the cap)
+- the closed-market price cap, and the largest reopen gap in the last 6 months (red when a gap beat the cap)
 - whether the real market is open or closed, with a countdown to the next change
 
 **Wallet report.** For any Solana wallet with Phoenix positions:
 - liquidation price from Phoenix's own margin engine (or an estimate when Phoenix reports none)
 - room left before liquidation, and the chance of liquidation in the next 24h
 - for stock and commodity perps: time until the market closes or reopens, whether the position can be
-  liquidated even while prices are capped, and how many of the last year's reopens would have
+  liquidated even while prices are capped, and how many reopens in the last 6 months would have
   liquidated it
 - **safe size:** how much to cut the position to bring 24h liquidation risk under 5%
 

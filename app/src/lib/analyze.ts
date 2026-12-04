@@ -46,9 +46,11 @@ const hasHours = (info: MarketInfo) => info.metadata.assetClass !== "crypto";
 
 /**
  * Risk inputs for one market. `gapDays` = how much history to scan for reopen gaps
- * (the board uses less to stay fast; wallet reports use a full year).
+ * (shared by the board and wallet reports so each market is fetched once).
  */
-export function marketRisk(info: MarketInfo, gapDays = 365, now = Date.now()): Promise<MarketRisk> {
+export const GAP_DAYS = 180;
+
+export function marketRisk(info: MarketInfo, gapDays = GAP_DAYS, now = Date.now()): Promise<MarketRisk> {
   const key = `${info.symbol}:${gapDays}`;
   const hit = cache.get(key);
   if (hit) return hit;
@@ -106,7 +108,7 @@ export async function allMarketRisks(onProgress?: (done: number, total: number) 
   let done = 0;
   const rows = await pool(ms, 4, async (m) => {
     try {
-      return await marketRisk(m, 120);
+      return await marketRisk(m);
     } catch {
       return null; // one failing market shouldn't hide the rest
     } finally {
@@ -191,7 +193,7 @@ export async function walletReport(wallet: string): Promise<WalletReport> {
   const [state, ms] = await Promise.all([fetchTraderState(wallet.trim()), markets()]);
   const bySymbol = Object.fromEntries(ms.map((m) => [m.symbol, m]));
   const symbols = [...new Set(state.snapshot.subaccounts.flatMap((s) => (s.positions ?? []).map((p) => p.symbol)))].filter((s) => bySymbol[s]);
-  const risks = Object.fromEntries(await pool(symbols, 3, async (s) => [s, await marketRisk(bySymbol[s], 365)] as const));
+  const risks = Object.fromEntries(await pool(symbols, 3, async (s) => [s, await marketRisk(bySymbol[s])] as const));
   const marks = Object.fromEntries(symbols.map((s) => [s, risks[s].stats.mark_price]));
   const accounts = parseAccounts(state, marks, (s, lots) => Number(lots) / 10 ** (bySymbol[s]?.baseLotsDecimals ?? 0));
   return {
