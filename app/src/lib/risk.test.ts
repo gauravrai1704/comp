@@ -1,0 +1,81 @@
+// Run: npm test
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { normCdf, touchProbability, distanceToLiquidation, closedPeriodBound, hourlyVol } from "./risk";
+import { estimateLiqPrice } from "./wallet";
+import { reopenGaps, adverseGapFrequency } from "./gaps";
+import { closedIntervals, nyToUtc, type Calendar } from "./calendar";
+
+const close = (a: number, b: number, tol = 1e-6) => assert.ok(Math.abs(a - b) < tol, `${a} vs ${b}`);
+
+test("normal CDF matches known values", () => {
+  close(normCdf(0), 0.5);
+  close(normCdf(1.96), 0.975, 1e-4);
+  close(normCdf(-1.96), 0.025, 1e-4);
+});
+
+test("touch probability: 2 * N(-d / (sigma sqrt t))", () => {
+  // 1 sigma away over the horizon -> 2 * N(-1) = 0.3173
+  const sigma = 0.01;
+  const liq = 100 * Math.exp(-sigma * Math.sqrt(24));
+  close(touchProbability(100, liq, sigma, 24), 0.3173, 1e-3);
+  assert.equal(touchProbability(100, 90, 0, 24), 0);
+  assert.ok(touchProbability(100, 99, 0.01, 24) > touchProbability(100, 90, 0.01, 24));
+});
+
+test("distance to liquidation is positive while safe", () => {
+  close(distanceToLiquidation("long", 100, 90), 0.1);
+  close(distanceToLiquidation("short", 100, 110), 0.1);
+});
+
+test("closed-period bound is 1 / max leverage", () => {
+  close(closedPeriodBound(20), 0.05);
+  close(closedPeriodBound(25), 0.04);
+});
+
+test("hourly vol of a constant series is zero", () => {
+  assert.equal(hourlyVol([5, 5, 5, 5]), 0);
+});
+
+test("liquidation price: equity equals maintenance margin there", () => {
+  const C = 100; // collateral
+  const r = 0.02; // maintenance rate
+  for (const q of [10, -10]) {
+    const m = 50;
+    const p = estimateLiqPrice(C, q, m, r)!;
+    const equity = C + q * (p - m);
+    close(equity, Math.abs(q) * p * r, 1e-9);
+  }
+  // Fully collateralized long can't be liquidated
+  assert.equal(estimateLiqPrice(1_000_000, 1, 50, 0.02), null);
+});
+
+test("reopen gaps use the last close before and first close after", () => {
+  const H = 3_600_000;
+  const bars = [0, 1, 2, 3, 50, 51].map((h, i) => ({ time: h * H, close: [100, 100, 100, 100, 90, 91][i] }));
+  const gaps = reopenGaps(bars, [{ start: 4 * H, end: 50 * H }]);
+  assert.equal(gaps.length, 1);
+  close(gaps[0].logMove, Math.log(0.9));
+  assert.equal(adverseGapFrequency(gaps, "long", 0.05), 1); // -10% gap beats 5% room
+  assert.equal(adverseGapFrequency(gaps, "short", 0.05), 0);
+});
+
+test("New York time handles daylight saving", () => {
+  assert.equal(new Date(nyToUtc(2026, 1, 15, "20:00:00")).toISOString(), "2026-01-16T01:00:00.000Z"); // EST
+  assert.equal(new Date(nyToUtc(2026, 7, 15, "20:00:00")).toISOString(), "2026-07-16T00:00:00.000Z"); // EDT
+});
+
+test("weekend closure merges Friday night to Sunday", () => {
+  const cal: Calendar = {
+    weeklySchedule: {
+      Fri: { sessions: [{ start: "20:00:00", end: "00:00:00", mode: "INTERNAL" }] },
+      Sat: { sessions: [{ start: "00:00:00", end: "00:00:00", mode: "INTERNAL" }] },
+      Sun: { sessions: [{ start: "00:00:00", end: "20:00:00", mode: "INTERNAL" }] },
+    },
+  };
+  const from = Date.UTC(2026, 11, 3);
+  const ivs = closedIntervals(cal, from, from + 7 * 86_400_000);
+  const weekend = ivs.find((iv) => iv.end - iv.start > 24 * 3_600_000)!;
+  assert.equal(new Date(weekend.start).toISOString(), "2026-12-05T01:00:00.000Z"); // Fri 20:00 EST
+  assert.equal(new Date(weekend.end).toISOString(), "2026-12-07T01:00:00.000Z"); // Sun 20:00 EST
+});
