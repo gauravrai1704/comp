@@ -2,7 +2,7 @@
 import { candles, listMarkets, marketCalendar, marketStats, maxLeverage, type MarketInfo, type MarketStats } from "./phoenix";
 import { closedIntervals, currentOrNextClosed, type Calendar } from "./calendar";
 import { reopenGaps, adverseGapFrequency, type Gap } from "./gaps";
-import { closedPeriodBound, distanceToLiquidation, hourlyVol, riskLevel, touchProbability, type RiskLevel } from "./risk";
+import { closedPeriodBound, distanceToLiquidation, ewmaVol, hourlyVol, logReturns, riskLevel, simulatedTouchProbability, touchProbability, type RiskLevel } from "./risk";
 import { estimateLiqPrice, fetchTraderState, parseAccounts, type Account, type Position } from "./wallet";
 
 const HOUR = 3_600_000;
@@ -12,7 +12,10 @@ export interface MarketRisk {
   info: MarketInfo;
   stats: MarketStats;
   maxLev: number;
-  volHourly: number;
+  volHourly: number; // sample stdev of hourly returns, last 14 days
+  volNow: number; // RiskMetrics EWMA estimate of current hourly volatility
+  returns: number[]; // hourly log returns, last 60 days (fuel for historical simulation)
+  maxLevRisk: number; // P(liquidation within 24h) for a max-leverage long
   calendar: Calendar | null;
   closedNow: boolean;
   nextChange: number | null; // ms: reopen time if closed, close time if open
@@ -54,10 +57,12 @@ export function marketRisk(info: MarketInfo, gapDays = 365, now = Date.now()): P
       marketStats(info.symbol),
       hasHours(info) ? marketCalendar(info.symbol) : Promise.resolve(null),
     ]);
-    // Hourly bars: enough history for reopen gaps when the market has hours; two weeks for volatility.
-    const from = cal ? now - gapDays * DAY : now - 14 * DAY;
+    // Hourly bars: enough history for reopen gaps when the market has hours, else 60 days for simulation.
+    const from = cal ? now - Math.max(gapDays, 60) * DAY : now - 60 * DAY;
     const bars = await candles(info.symbol, "1h", from, now);
     const recent = bars.filter((b) => b.time >= now - 14 * DAY);
+    const returns = logReturns(bars.filter((b) => b.time >= now - 60 * DAY).map((b) => b.close));
+    const mark = stats.mark_price;
     const maxLev = maxLeverage(info);
     let closedNow = false;
     let nextChange: number | null = null;
@@ -70,11 +75,16 @@ export function marketRisk(info: MarketInfo, gapDays = 365, now = Date.now()): P
       }
       gaps = reopenGaps(bars, closedIntervals(cal, from, now));
     }
+    const volHourly = hourlyVol(recent.map((b) => b.close));
+    const maxLevLiq = mark * (1 - 1 / maxLev); // a max-leverage long sits about 1/maxLev above liquidation
     return {
       info,
       stats,
       maxLev,
-      volHourly: hourlyVol(recent.map((b) => b.close)),
+      volHourly,
+      volNow: ewmaVol(returns).current,
+      returns,
+      maxLevRisk: p24(mark, maxLevLiq, returns, volHourly, 2000),
       calendar: cal,
       closedNow,
       nextChange,
@@ -106,15 +116,24 @@ export async function allMarketRisks(onProgress?: (done: number, total: number) 
   return rows.filter((r): r is MarketRisk => r !== null);
 }
 
-/** Chance a max-leverage position gets liquidated within 24h: a simple market-level risk score. */
-export const maxLevP24 = (r: MarketRisk) =>
-  touchProbability(r.stats.mark_price, r.stats.mark_price * (1 - 1 / r.maxLev), r.volHourly, 24);
+/**
+ * P(price touches `liq` within 24h): filtered historical simulation when there is enough
+ * history, otherwise the closed-form random-walk formula.
+ */
+export function p24(mark: number, liq: number, returns: number[], fallbackVol: number, paths = 4000): number {
+  const sim = simulatedTouchProbability(mark, liq, returns, 24, paths);
+  return Number.isFinite(sim) ? sim : touchProbability(mark, liq, fallbackVol, 24);
+}
+
+/** Chance a max-leverage long gets liquidated within 24h: a market-level risk score. */
+export const maxLevP24 = (r: MarketRisk) => r.maxLevRisk;
 
 export interface PositionRisk {
   position: Position;
   market: MarketRisk;
   distance: number | null; // fraction of price left before liquidation
-  p24h: number; // probability of touching liquidation within 24h
+  p24h: number; // probability of touching liquidation within 24h (historical simulation)
+  p24hNormal: number; // same, under a plain normal random walk, for comparison
   level: RiskLevel;
   /** Only for markets with trading hours. */
   reopen?: {
@@ -131,7 +150,8 @@ export const TARGET_P24 = 0.05;
 
 export function positionRisk(p: Position, m: MarketRisk, collateral: number): PositionRisk {
   const distance = p.liqPrice ? distanceToLiquidation(p.side, p.mark, p.liqPrice) : null;
-  const p24h = p.liqPrice ? touchProbability(p.mark, p.liqPrice, m.volHourly, 24) : 0;
+  const p24h = p.liqPrice ? p24(p.mark, p.liqPrice, m.returns, m.volHourly) : 0;
+  const p24hNormal = p.liqPrice ? touchProbability(p.mark, p.liqPrice, m.volNow || m.volHourly, 24) : 0;
   let reopen: PositionRisk["reopen"];
   if (m.calendar) {
     reopen = {
@@ -148,18 +168,18 @@ export function positionRisk(p: Position, m: MarketRisk, collateral: number): Po
     const mmRate = m.info.leverageTiers.length ? 1 / (2 * m.maxLev) : 0.02;
     let lo = 0;
     let hi = 1;
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 18; i++) {
       const f = (lo + hi) / 2;
       const q = (p.side === "long" ? 1 : -1) * p.size * f;
       const liq = estimateLiqPrice(collateral, q, p.mark, mmRate);
-      const risk = liq ? touchProbability(p.mark, liq, m.volHourly, 24) : 0;
+      const risk = liq ? p24(p.mark, liq, m.returns, m.volHourly, 1500) : 0;
       if (risk <= TARGET_P24) lo = f;
       else hi = f;
     }
     safeSizeFraction = lo;
   }
   const worst = Math.max(p24h, reopen && Number.isFinite(reopen.gapHitRate) ? reopen.gapHitRate : 0);
-  return { position: p, market: m, distance, p24h, level: riskLevel(worst), reopen, safeSizeFraction };
+  return { position: p, market: m, distance, p24h, p24hNormal, level: riskLevel(worst), reopen, safeSizeFraction };
 }
 
 export interface WalletReport {

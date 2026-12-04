@@ -88,6 +88,70 @@ export function gapExceedProbability(
   return normCdf(-d / fallbackSigma);
 }
 
+/**
+ * RiskMetrics EWMA volatility (J.P. Morgan, 1996): sigma^2_t = lambda*sigma^2_{t-1} + (1-lambda)*r^2_{t-1}.
+ * Returns the per-step volatility series (sigma before each return) and the latest estimate.
+ */
+export function ewmaVol(returns: number[], lambda = 0.94): { series: number[]; current: number } {
+  if (returns.length === 0) return { series: [], current: 0 };
+  const warm = returns.slice(0, Math.min(24, returns.length));
+  let v = warm.reduce((a, r) => a + r * r, 0) / warm.length || 1e-8;
+  const series: number[] = [];
+  for (const r of returns) {
+    series.push(Math.sqrt(v));
+    v = lambda * v + (1 - lambda) * r * r;
+  }
+  return { series, current: Math.sqrt(v) };
+}
+
+/** Small deterministic PRNG (mulberry32) so results are stable between renders. */
+export function rng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Filtered historical simulation (Barone-Adesi, Giannopoulos & Vosper, 1999).
+ * Standardize past hourly returns by their EWMA volatility, resample those shocks,
+ * and rescale them by today's volatility. Keeps the fat tails and jumps of the real
+ * market that a normal model misses. Returns the share of simulated paths whose price
+ * touches the liquidation level within `hours`.
+ */
+export function simulatedTouchProbability(
+  mark: number,
+  liq: number,
+  returns: number[],
+  hours: number,
+  paths = 4000,
+  seed = 7,
+): number {
+  if (mark <= 0 || liq <= 0 || returns.length < 48) return NaN;
+  const { series, current } = ewmaVol(returns);
+  const shocks = returns.map((r, i) => (series[i] > 0 ? r / series[i] : 0));
+  const barrier = Math.log(liq / mark); // negative for a long, positive for a short
+  const down = barrier < 0;
+  const steps = Math.max(1, Math.round(hours));
+  const rand = rng(seed);
+  let hits = 0;
+  for (let p = 0; p < paths; p++) {
+    let x = 0;
+    for (let s = 0; s < steps; s++) {
+      x += current * shocks[(rand() * shocks.length) | 0];
+      if (down ? x <= barrier : x >= barrier) {
+        hits++;
+        break;
+      }
+    }
+  }
+  return hits / paths;
+}
+
 export type RiskLevel = "safe" | "watch" | "danger" | "critical";
 
 export function riskLevel(p24h: number): RiskLevel {

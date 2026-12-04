@@ -1,7 +1,7 @@
 // Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { normCdf, touchProbability, distanceToLiquidation, closedPeriodBound, hourlyVol } from "./risk";
+import { normCdf, touchProbability, distanceToLiquidation, closedPeriodBound, hourlyVol, ewmaVol, rng, simulatedTouchProbability } from "./risk";
 import { estimateLiqPrice } from "./wallet";
 import { reopenGaps, adverseGapFrequency } from "./gaps";
 import { closedIntervals, nyToUtc, type Calendar } from "./calendar";
@@ -78,4 +78,34 @@ test("weekend closure merges Friday night to Sunday", () => {
   const weekend = ivs.find((iv) => iv.end - iv.start > 24 * 3_600_000)!;
   assert.equal(new Date(weekend.start).toISOString(), "2026-12-05T01:00:00.000Z"); // Fri 20:00 EST
   assert.equal(new Date(weekend.end).toISOString(), "2026-12-07T01:00:00.000Z"); // Sun 20:00 EST
+});
+
+
+
+test("EWMA volatility tracks a constant-volatility series", () => {
+  const r = rng(1);
+  // Box-Muller normal returns with sigma = 1%
+  const rets = Array.from({ length: 2000 }, () => 0.01 * Math.sqrt(-2 * Math.log(r() || 1e-12)) * Math.cos(2 * Math.PI * r()));
+  const { current } = ewmaVol(rets);
+  assert.ok(current > 0.006 && current < 0.014, `ewma ${current}`);
+});
+
+test("historical simulation agrees with the closed form on normal data", () => {
+  const r = rng(2);
+  const rets = Array.from({ length: 3000 }, () => 0.01 * Math.sqrt(-2 * Math.log(r() || 1e-12)) * Math.cos(2 * Math.PI * r()));
+  const liq = 100 * Math.exp(-0.01 * Math.sqrt(24)); // 1 sigma over 24h
+  const sim = simulatedTouchProbability(100, liq, rets, 24, 20000);
+  // Discrete hourly checks miss some touches, so the simulation sits a bit below 2N(-1) = 0.317
+  assert.ok(sim > 0.2 && sim < 0.33, `sim ${sim}`);
+});
+
+test("historical simulation sees fat tails the normal model misses", () => {
+  const r = rng(3);
+  // Mostly quiet hours with occasional 8% crashes
+  const rets = Array.from({ length: 3000 }, () => (r() < 0.004 ? -0.08 : 0.002 * (r() - 0.5)));
+  const sd = Math.sqrt(rets.reduce((a, x) => a + x * x, 0) / rets.length);
+  const liq = 100 * Math.exp(-0.07);
+  const normal = touchProbability(100, liq, sd, 24);
+  const sim = simulatedTouchProbability(100, liq, rets, 24, 20000);
+  assert.ok(sim > normal, `sim ${sim} vs normal ${normal}`);
 });
