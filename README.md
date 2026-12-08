@@ -9,7 +9,7 @@ it all at once. Then protect it: one click builds a Phoenix stop-loss that your 
 It runs on live Phoenix mainnet data; reading risk needs no wallet connection at all.
 
 **Live demo:** https://gauravrai1704.github.io/comp/ (click "My positions" → "Try an example wallet")
-**Demo video:** [demo/gapguard-demo.mp4](demo/gapguard-demo.mp4) · voiceover script: [demo/SCRIPT.md](demo/SCRIPT.md)
+**Demo video:** [demo/gapguard-demo.mp4](demo/gapguard-demo.mp4)
 
 Built for the Solana Foundation **Perps & Prediction Markets** hackathon (Dec 2026).
 
